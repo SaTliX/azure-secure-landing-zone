@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (ignored by git).
+subscription_id = "00000000-0000-0000-0000-000000000000"
+owner           = "platform-team"
+
+# Optional: allow SSH/RDP to the management subnet from one office range.
+# admin_source_cidrs = ["198.51.100.0/28"]
+
+# Audit first on an existing subscription, then switch to Deny.
+# policy_effect = "Audit"

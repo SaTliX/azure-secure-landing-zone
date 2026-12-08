@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: 1.17.3
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  terraform:
+    name: fmt, validate and tests (mocked Azure)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - run: terraform fmt -check -recursive -diff
+      - name: Init (no backend)
+        run: terraform init -backend=false -input=false
+      - name: Lock file for linux, windows and macOS (bootstrap)
+        run: terraform providers lock -platform=linux_amd64 -platform=windows_amd64 -platform=darwin_arm64 -platform=darwin_amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lockfile
+          path: .terraform.lock.hcl
+          include-hidden-files: true
+      - run: terraform validate
+      - name: Unit tests against a mocked azurerm provider
+        run: terraform test -verbose
+
+  tflint:
+    name: tflint (azurerm ruleset)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.66.0
+      - run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: tflint --recursive --format compact
+
+  checkov:
+    name: Checkov security gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install checkov==3.4.14
+      - name: Landing zone must pass (every skip is justified inline)
+        run: checkov -d . --framework terraform --skip-path examples --compact --quiet
+      - name: The insecure example must fail, or the gate checks nothing
+        run: |
+          set +e
+          checkov -d examples/insecure --framework terraform --compact --quiet -o json > insecure.json
+          status=$?
+          set -e
+          failed=$(python -c "import json; print(json.load(open('insecure.json'))['summary']['failed'])")
+          echo "Checkov exit code $status, $failed failed checks on examples/insecure"
+          test "$status" -ne 0 && test "$failed" -ge 10
+
+  secrets:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

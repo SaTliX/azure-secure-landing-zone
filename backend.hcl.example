@@ -1,0 +1,8 @@
+# Copy to backend.hcl (ignored by git), then: terraform init -backend-config=backend.hcl
+# The state account is created once, by hand or by a bootstrap script, with
+# account keys disabled, versioning on, and a delete lock.
+resource_group_name  = "rg-tfstate-chn"
+storage_account_name = "sttfstate<unique>"
+container_name       = "tfstate"
+key                  = "landing-zone/dev.tfstate"
+use_azuread_auth     = true

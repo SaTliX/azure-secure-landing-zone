@@ -23,18 +23,58 @@ jobs:
         with:
           terraform_version: ${{ env.TF_VERSION }}
       - run: terraform fmt -check -recursive -diff
-      - name: Init (no backend)
-        run: terraform init -backend=false -input=false
-      - name: Lock file for linux, windows and macOS (bootstrap)
-        run: terraform providers lock -platform=linux_amd64 -platform=windows_amd64 -platform=darwin_arm64 -platform=darwin_amd64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lockfile
-          path: .terraform.lock.hcl
-          include-hidden-files: true
+      - name: Init (providers pinned by the lock file, no backend)
+        run: terraform init -backend=false -input=false -lockfile=readonly
       - run: terraform validate
       - name: Unit tests against a mocked azurerm provider
         run: terraform test -verbose
+
+  mutations:
+    name: "Tests catch: ${{ matrix.name }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: purge protection turned off
+            file: modules/key-vault/main.tf
+            sed: 's/(purge_protection_enabled +=) true/\1 false/'
+          - name: Key Vault opened to the Internet
+            file: modules/key-vault/main.tf
+            sed: 's/(public_network_access_enabled +=) false/\1 true/'
+          - name: storage account keys re-enabled
+            file: modules/storage/main.tf
+            sed: 's/(shared_access_key_enabled +=) false/\1 true/'
+          - name: subnet default outbound access
+            file: modules/network/main.tf
+            sed: 's/(default_outbound_access_enabled +=) false/\1 true/'
+          - name: NSG deny-all removed
+            file: modules/network/main.tf
+            sed: 's/priority( +)= 4096/priority\1= 4000/'
+          - name: workload identity made Contributor
+            file: main.tf
+            sed: 's/role_definition_name = each.value.role/role_definition_name = "Contributor"/'
+          - name: admin ranges no longer validated
+            file: variables.tf
+            sed: 's/>= 24$/>= 0/'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - name: Weaken the code
+        run: |
+          cp "${{ matrix.file }}" /tmp/original
+          sed -E -i '${{ matrix.sed }}' "${{ matrix.file }}"
+          ! cmp -s /tmp/original "${{ matrix.file }}" || { echo "mutation did not apply"; exit 1; }
+          git diff --stat
+      - run: terraform init -backend=false -input=false -lockfile=readonly
+      - name: The test suite must now fail
+        run: |
+          if terraform test -no-color > test.log 2>&1; then
+            cat test.log; echo "Mutation survived: no test caught it"; exit 1
+          fi
+          grep -E "\.\.\. fail|Failure!" test.log
 
   tflint:
     name: tflint (azurerm ruleset)

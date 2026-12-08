@@ -94,7 +94,7 @@ run "private_endpoint_and_logs" {
   }
 
   assert {
-    condition     = endswith(azurerm_monitor_diagnostic_setting.blob.target_resource_id, "/blobServices/default")
-    error_message = "Blob access logs must be collected."
+    condition     = contains([for l in azurerm_monitor_diagnostic_setting.blob.enabled_log : l.category_group], "allLogs")
+    error_message = "Blob read, write and delete logs must be collected."
   }
 }

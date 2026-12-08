@@ -50,7 +50,7 @@ run "deny_by_default" {
     condition = alltrue(flatten([
       for nsg in azurerm_network_security_group.this : [
         for r in nsg.security_rule :
-        !contains(concat([r.source_address_prefix], try(tolist(r.source_address_prefixes), [])), "Internet") &&
+        !contains(concat([r.source_address_prefix], r.source_address_prefixes == null ? [] : tolist(r.source_address_prefixes)), "Internet") &&
         !(r.access == "Allow" && r.source_address_prefix == "*")
       ]
     ]))
